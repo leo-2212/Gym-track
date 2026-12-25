@@ -1,0 +1,519 @@
+    const last=sessions[sessions.length-1];
+    const prev=sessions.length>1?sessions[sessions.length-2]:null;
+    const lastM=entryMetric(last.entry), prevM=prev?entryMetric(prev.entry):0;
+    const trend=(prev&&prevM>0)?(lastM-prevM)/prevM*100:null;
+    const recent=sessions.slice(-2);
+    const hard2=recent.length===2&&recent.every(function(s){ return s.diff>=1.5; });
+    let status='new';
+    if(sessions.length>=2){
+      if(hard2&&(trend===null||trend<2)) status='struggling';
+      else if(last.diff<=0.5) status='pushable';
+      else if(trend!==null&&trend>2) status='progressing';
+      else if(trend!==null&&trend<0) status='regressing';
+      else status='holding';
+    }
+    return {key:k,name:list[0].exercise,muscle:list[0].muscle||guessMuscle(list[0].exercise)||'other',
+      type:list[0].type||'strength',sessions:sessions,last:last,prev:prev,lastM:lastM,prevM:prevM,trend:trend,
+      best:sessions.reduce(function(m,s){ return Math.max(m,entryMetric(s.entry)); },0),
+      weighted:(Number(last.entry.weight)||0)>0,status:status};
+  }).sort(function(a,b){ return b.sessions.length-a.sessions.length; });
+
+  const last2=weekly.slice(-2); const perMus2={};
+  MUSCLES.forEach(function(m){
+    const v=Math.round(last2.reduce(function(s,r){ return s+(r.sets[m]||0); },0)/2);
+    if(v>0) perMus2[m]=v;
+  });
+
+  const observations=buildObservations({allDates:allDates,weeks:weeks,freq:freq,streak:streak,exercises:exercises,perMus2:perMus2});
+  return {empty:false,totalWorkouts:allDates.length,totalSets:totalSets,weeks:weeks,freq:freq,streak:streak,
+    weekly:weekly,mus14:mus14,perMus2:perMus2,exercises:exercises,observations:observations};
+}
+
+function buildObservations(d){
+  const obs=[];
+  const n=d.allDates.length;
+  obs.push({icon:'🗓',title:'Frequency',
+    text:n+' workout'+(n===1?'':'s')+' across ~'+d.weeks+' week'+(d.weeks===1?'':'s')+' — about '+d.freq.toFixed(1)+' per week'+(d.streak>1?' (streak: '+d.streak+' weeks in a row 🔥)':'.')+
+      ((d.freq<2.5&&d.weeks>=2)?' That is on the low side — consistency drives most gym results, so build toward at least 3 sessions a week.':' Nice rhythm; the plan below keeps it going.')});
+  const push=d.exercises.filter(function(x){ return x.status==='pushable'; }).slice(0,3);
+  if(push.length) obs.push({icon:'📈',title:'Ready to load up',
+    text:push.map(function(x){ return x.name+' (last: '+lastStr(x)+')'; }).join(', ')+' — these felt easy last time, so the plan moves the load up on them.'});
+  const prog=d.exercises.filter(function(x){ return x.status==='progressing'; }).slice(0,3);
+  if(prog.length) obs.push({icon:'💪',title:'Progressing well',
+    text:prog.map(function(x){ return x.name+' is up '+Math.round(x.trend)+'% on the key set ('+prevStr(x)+' → '+lastStr(x)+')'; }).join('; ')+'. Keep that streak.'});
+  const strug=d.exercises.filter(function(x){ return x.status==='struggling'; });
+  if(strug.length) obs.push({icon:'🧱',title:'Stuck lifts',
+    text:strug.map(function(x){ return x.name+' ('+lastStr(x)+', felt hard two sessions in a row)'; }).join(', ')+'. Two hard sessions without rep progress usually mean recovery or volume — not effort — is the limit, so the plan deloads these ~10% to restart progress.'});
+  const reg=d.exercises.filter(function(x){ return x.status==='regressing'; }).slice(0,2);
+  if(reg.length) obs.push({icon:'🔍',title:'Watch list',
+    text:reg.map(function(x){ return x.name+' slipped a little ('+prevStr(x)+' → '+lastStr(x)+')'; }).join('; ')+'. That is usually sleep, stress or rushed reps — the plan repeats these loads with a technique focus.'});
+  const vals=Object.values(d.perMus2);
+  const med=median(vals);
+  if(med>0&&vals.length>=3){
+    const lows=Object.keys(d.perMus2).filter(function(m){ return d.perMus2[m]<Math.max(1,med*0.6); });
+    const highs=Object.keys(d.perMus2).filter(function(m){ return d.perMus2[m]>med*1.9; });
+    if(lows.length) obs.push({icon:'⚖️',title:'Lagging muscle groups',
+      text:lows.map(function(m){ return MUSCLE_LABEL[m]+' ('+d.perMus2[m]+' sets/wk vs ~'+Math.round(med)+' typical)'; }).join(', ')+'. The new plan adds direct volume there.'});
+    else if(highs.length) obs.push({icon:'⚖️',title:'Heavy focus on',
+      text:highs.map(function(m){ return MUSCLE_LABEL[m]+' ('+d.perMus2[m]+' sets/wk)'; }).join(', ')+'. Fine if that is your goal — the plan still balances everything else around it.'});
+  }
+  return obs.slice(0,7);
+}
+
+/* ---------- plan generation ---------- */
+const DAYMAP={3:[0,2,4],4:[0,1,3,4],5:[0,1,2,3,4]};
+const TEMPLATES={
+ 3:[
+  {name:'Full Body A',focus:'Squat + horizontal press',slots:[['legs','c'],['chest','c'],['back','c'],['shoulders','i'],['arms','i'],['core','x']]},
+  {name:'Full Body B',focus:'Hinge + vertical press',slots:[['legs','c'],['shoulders','c'],['back','c'],['chest','i'],['arms','i'],['core','x']]},
+  {name:'Full Body C',focus:'Volume + conditioning',slots:[['legs','c'],['chest','c'],['back','c'],['shoulders','i'],['arms','i'],['core','x'],['cardio','x']]}
+ ],
+ 4:[
+  {name:'Upper A',focus:'Horizontal push & pull',slots:[['chest','c'],['back','c'],['shoulders','i'],['arms','i'],['arms','i']]},
+  {name:'Lower A',focus:'Squat pattern',slots:[['legs','c'],['legs','c'],['legs','i'],['core','x']]},
+  {name:'Upper B',focus:'Vertical push & pull',slots:[['shoulders','c'],['back','c'],['chest','i'],['arms','i'],['arms','i']]},
+  {name:'Lower B',focus:'Hinge pattern',slots:[['legs','c'],['legs','c'],['legs','i'],['core','x']]}
+ ],
+ 5:[
+  {name:'Push',focus:'Chest · shoulders · triceps',slots:[['chest','c'],['shoulders','c'],['chest','i'],['shoulders','i'],['arms','i']]},
+  {name:'Pull',focus:'Back · biceps',slots:[['back','c'],['back','c'],['back','i'],['arms','i'],['shoulders','i']]},
+  {name:'Legs',focus:'Quads · hamstrings',slots:[['legs','c'],['legs','c'],['legs','i'],['legs','i'],['core','x']]},
+  {name:'Upper',focus:'Volume top-up',slots:[['chest','c'],['back','c'],['shoulders','i'],['arms','i']]},
+  {name:'Lower + core',focus:'Volume + core',slots:[['legs','c'],['legs','i'],['core','x'],['core','x'],['cardio','x']]}
+ ]
+};
+function incFor(muscle,comp){ if(muscle==='legs') return 5; return comp?2.5:1.25; }
+function rHalf(n){ return Math.round(n*2)/2; }
+
+function pickFor(muscle,role,an,used){
+  const hist=(an.exercises||[]).filter(function(x){ return x.muscle===muscle; });
+  let pool=hist.filter(function(x){ return role==='c'? isCompound(x.name):true; });
+  if(role==='c'&&!pool.length) pool=hist.slice();
+  pool.sort(function(a,b){ return b.sessions.length-a.sessions.length; });
+  let pick=pool.find(function(x){ return !used.has(x.key); })||null;
+  if(!pick){
+    const def=defaultPick(muscle,role,used);
+    if(def) return def;
+    pick=pool[0]||null;
+  }
+  if(!pick) return null;
+  used.add(pick.key);
+  return pick;
+}
+function defaultPick(muscle,role,used){
+  const d=DEFAULTS[muscle]||[];
+  let name=null;
+  if(role==='c') name=d.find(function(n){ return !used.has(normKey(n))&&isCompound(n); })||null;
+  if(!name) name=d.find(function(n){ return !used.has(normKey(n)); })||null;
+  if(!name) return null;
+  used.add(normKey(name));
+  return {key:normKey(name),name:name,muscle:muscle,sessions:[],last:null,prev:null,lastM:0,prevM:0,trend:null,best:0,weighted:false,status:'new'};
+}
+function prescribe(pick,role){
+  const comp=isCompound(pick.name);
+  let sets,reps,weight=null,note='';
+  if(pick.muscle==='cardio'){
+    const dur=pick.last?(Number(pick.last.entry.duration)||Number(pick.last.entry.reps)||20):20;
+    return {sets:1,reps:dur,weight:null,note:pick.last?'Repeat last session; add 2–5 min or a faster pace when it feels easy.':'Start with an easy 20 min at a conversational pace.'};
+  }
+  if(role==='c'){ sets=pick.muscle==='legs'?4:3; reps=pick.muscle==='legs'?6:8; }
+  else if(pick.muscle==='core'){ sets=3; reps=15; }
+  else { sets=3; reps=12; }
+  const last=pick.last, st=pick.status;
+  if(!last){
+    if(pick.muscle==='core'&&/plank/i.test(pick.name)){ reps=40; note='Seconds per hold — start at 40 s.'; }
+    else note='New lift — start light, leave 2–3 reps in reserve and find your working weight.';
+    return {sets:sets,reps:reps,weight:null,note:note};
+  }
+  const le=last.entry, lw=Number(le.weight)||0, lr=Number(le.reps)||0;
+  if(lw>0){
+    weight=lw;
+    if(st==='pushable'){ weight=rHalf(lw+incFor(pick.muscle,comp)); reps=lr; note='Last time ('+fmtNum(lw)+' kg × '+lr+') felt easy — the load goes up.'; }
+    else if(st==='struggling'){ weight=rHalf(lw*0.9); reps=Math.max(lr-1,5); note='Two tough sessions without progress — deload ~10%, rebuild reps, then climb again.'; }
+    else if(st==='progressing'){ if(last.diff<=0.5){ weight=rHalf(lw+incFor(pick.muscle,comp)); note='Trending up and still feels light — add a little load.'; } else note='Trending up — hold this load and add a rep on the final set.'; reps=lr; }
+    else if(st==='regressing'){ note='Slight dip vs last time — repeat this load and focus on clean technique, sleep and food.'; reps=lr; }
+    else { if(last.diff>=1.5) note='Last set was a grind — hold this weight until every rep feels solid, then add.'; else note='Hold the weight, aim for +1 rep on the last set; if all sets complete, add '+fmtNum(incFor(pick.muscle,comp))+' kg next time.'; reps=lr; }
+    return {sets:sets,reps:reps,weight:weight,note:note};
+  }
+  const target=st==='pushable'?lr+2:st==='struggling'?lr:lr+1;
+  reps=Math.max(target,5);
+  note=st==='struggling'?'Keep the same reps; rest more between sets.':'Bodyweight — chase reps; move to a harder variation once you hit 3×12.';
+  if(pick.muscle==='core'&&/plank/i.test(pick.name)) note='Seconds per hold — add 5–10 s when it feels easy.';
+  return {sets:sets,reps:reps,weight:null,note:note};
+}
+function buildPlan(an){
+  if(!an||an.empty) return null;
+  const targetDays=an.freq>=4.5?5:an.freq>=2.5?4:3;
+  const used=new Set();
+  const days=TEMPLATES[targetDays].map(function(t,i){
+    const exercises=t.slots.map(function(slot){
+      const pick=pickFor(slot[0],slot[1],an,used);
+      if(!pick) return null;
+      const p=prescribe(pick,slot[1]);
+      return {exercise:pick.name,muscle:slot[0],sets:p.sets,reps:p.reps,weight:p.weight,note:p.note};
+    }).filter(Boolean);
+    return {name:t.name,focus:t.focus,dayIndex:DAYMAP[targetDays][i],exercises:exercises};
+  });
+  const notes=[
+   'Warm up: 5 min easy cardio, then 2 ramp-up sets of the first big lift.',
+   'Progression: when every set feels easy, add 5 kg on lower-body lifts, 2.5 kg on upper-body compounds and 1–2 kg on isolation work.',
+   'Rest 2–3 min on big compound lifts, 60–90 s on isolation and core.',
+   'Week 1 should feel slightly lighter on purpose — it is a recalibration week. Deload fully every 5–6 weeks.'
+  ];
+  return {generatedAt:today(),targetDays:targetDays,days:days,notes:notes};
+}
+function engineResult(an){
+  const plan=buildPlan(an);
+  const summary='You have logged '+an.totalWorkouts+' workout'+(an.totalWorkouts===1?'':'s')+' over ~'+an.weeks+' week'+(an.weeks===1?'':'s')+
+    ' (about '+an.freq.toFixed(1)+' per week, '+an.totalSets+' working sets so far). '+
+    (an.streak>1?'Current streak: '+an.streak+' weeks in a row. ':'')+
+    'The coach compared your recent loads, rep counts and effort ratings, then built a '+plan.targetDays+'-day split that pushes what was easy, protects what was stuck, and fills the gaps in your muscle balance.';
+  return {summary:summary,observations:an.observations,plan:plan};
+}
+
+/* ---------- LLM bridge (summary for optional external API) ---------- */
+function llmSummary(an){
+  return {
+    weeksTracked:an.weeks,
+    workoutsPerWeek:Math.round(an.freq*10)/10,
+    streakWeeks:an.streak,
+    setsPerWeekLast2:an.perMus2,
+    exercises:an.exercises.slice(0,25).map(function(x){
+      return {name:x.name,muscle:x.muscle,sessions:x.sessions.length,
+        last:{date:x.last.date,weight:Number(x.last.entry.weight)||0,reps:Number(x.last.entry.reps)||0,difficulty:x.last.entry.difficulty||'ok'},
+        trendPct:x.trend===null?null:Math.round(x.trend*10)/10,status:x.status};
+    }),
+    instruction:'Design the next 1-week training plan for this trainee. Rules: reuse exercises they have actually done (or common gym equivalents); they clearly have access to what they logged; hit each muscle ~2x/week; apply progressive overload based on the difficulty feedback; deload lifts stuck for 2+ sessions; keep notes short and specific with numbers. Respond ONLY with JSON, no markdown fences: {"summary":string,"observations":[{"icon":string,"title":string,"text":string}],"plan":{"targetDays":number,"days":[{"name":string,"focus":string,"dayIndex":number(0=Monday),"exercises":[{"exercise":string,"muscle":string,"sets":number,"reps":number,"weight":number|null,"note":string}]}],"notes":[string]}}'
+  };
+}
+
+/* ---------- plan text ---------- */
+function formatPlanText(plan,unit){
+  if(!plan) return '';
+  const L=[];
+  L.push('NEW TRAINING PLAN — generated '+plan.generatedAt);
+  L.push('');
+  plan.days.forEach(function(d){
+    L.push(WD[d.dayIndex]+' — '+d.name+' ('+d.focus+')');
+    d.exercises.forEach(function(e){
+      L.push('  • '+e.exercise+' — '+e.sets+'×'+e.reps+(e.weight?' @ '+fmtNum(e.weight)+' '+unit:'')+(e.note?'  ['+e.note+']':''));
+    });
+    L.push('');
+  });
+  L.push('Coach notes:');
+  plan.notes.forEach(function(nt){ L.push('  - '+nt); });
+  return L.join('\n');
+}
+
+/* ---------- sample data (4 realistic weeks) ---------- */
+function makeSampleData(){
+  const mon=weekStart(today());
+  const P={
+    'Squat':[60,62.5,65,67.5],'Bench Press':[50,50,52.5,52.5],'Barbell Row':[45,47.5,50,52.5],
+    'Romanian Deadlift':[60,65,70,70],'Overhead Press':[32.5,35,35,37.5],'Lat Pulldown':[50,52.5,55,57.5],
+    'Leg Press':[120,130,140,150],'Incline Bench Press':[40,42.5,45,45],'Seated Cable Row':[45,45,50,50],
+    'Biceps Curl':[15,15,17.5,17.5],'Triceps Pushdown':[20,22.5,22.5,25]
+  };
+  const MUS={'Squat':'legs','Bench Press':'chest','Barbell Row':'back','Romanian Deadlift':'legs','Overhead Press':'shoulders','Lat Pulldown':'back','Leg Press':'legs','Incline Bench Press':'chest','Seated Cable Row':'back','Biceps Curl':'arms','Triceps Pushdown':'arms','Plank':'core','Hanging Leg Raise':'core'};
+  const REPS={
+    'Squat':[8,8,8,8],'Bench Press':[8,8,8,7],'Barbell Row':[10,10,10,10],'Romanian Deadlift':[8,8,8,8],
+    'Overhead Press':[8,8,8,8],'Lat Pulldown':[10,10,10,10],'Leg Press':[10,10,10,10],'Incline Bench Press':[10,10,10,9],
+    'Seated Cable Row':[12,12,12,12],'Biceps Curl':[12,12,12,12],'Triceps Pushdown':[12,12,12,12],
+    'Plank':[40,45,45,50],'Hanging Leg Raise':[10,10,12,12]
+  };
+  const dayPlan={
+    0:[['Squat',3],['Bench Press',3],['Barbell Row',3],['Plank',3]],
+    1:[['Romanian Deadlift',3],['Overhead Press',3],['Lat Pulldown',3],['Biceps Curl',3],['Triceps Pushdown',3]],
+    2:[['Leg Press',3],['Incline Bench Press',3],['Seated Cable Row',3],['Hanging Leg Raise',3]]
+  };
+  const workouts=[];
+  [3,2,1,0].forEach(function(b,wi){
+    [0,2,4].forEach(function(off,di){
+      const date=addDays(mon,-7*b+off);
+      const entries=dayPlan[di].map(function(t){
+        const name=t[0];
+        const w=P[name]?P[name][wi]:0;
+        let diff='ok';
+        if(wi>=2&&(name==='Bench Press'||name==='Incline Bench Press')) diff='hard';
+        if(wi===3&&(name==='Squat'||name==='Leg Press')) diff='easy';
+        return {id:uid()+'w'+wi+'d'+di+normKey(name).replace(/\W/g,''),
+          exercise:name,muscle:MUS[name],type:'strength',sets:t[1],reps:REPS[name][wi],weight:w||null,difficulty:diff};
+      });
+      workouts.push({date:date,entries:entries});
+    });
+  });
+  return workouts;
+}
+/*ENGINE_END*/
+</script>
+<script>
+'use strict';
+/* ================= UI layer ================= */
+
+const LS_KEY='gymlog.v1';
+const AUTH_KEY='gymlog.auth.v1';
+const STORE=makeStore();   // localStorage with in-memory fallback when blocked
+let storeWarned=false, bannerDismissed=false;
+function freshDB(){ return {workouts:[],settings:{unit:'kg',api:{url:'',key:'',model:''}},plan:null}; }
+function shapeDB(d){
+  const f=freshDB();
+  if(!d||typeof d!=='object') return f;
+  return {workouts:Array.isArray(d.workouts)?d.workouts:[],
+    settings:{unit:(d.settings&&d.settings.unit)||'kg', api:Object.assign({url:'',key:'',model:''},(d.settings&&d.settings.api)||{})},
+    plan:(d.plan&&d.plan.days)?d.plan:null};
+}
+function loadDB(){
+  try{
+    const raw=STORE.get(LS_KEY);
+    if(!raw) return freshDB();
+    return shapeDB(JSON.parse(raw));
+  }catch(e){ return freshDB(); }
+}
+let DB=loadDB();
+let editing=null;          // {wid: date, eid: entry id}
+let formDiff='ok';
+let cardioMode=false;
+let muscleTouched=false;
+let coachResult=null;
+
+/* ---------- account & server sync ---------- */
+let AUTH={token:null,user:null};
+try{
+  const a=JSON.parse(STORE.get(AUTH_KEY)||'null');
+  if(a&&a.token&&a.user) AUTH=a;
+}catch(e){}
+function storeAuth(){ STORE.set(AUTH_KEY,JSON.stringify(AUTH)); }
+let localOnly=false, syncTimer=null, syncFailNoted=false;
+
+async function apiCall(method,path,body){
+  const headers={'Content-Type':'application/json'};
+  if(AUTH.token) headers['Authorization']='Bearer '+AUTH.token;
+  const res=await fetch(path,{method:method,headers:headers,body:body?JSON.stringify(body):undefined});
+  let j={};
+  try{ j=await res.json(); }catch(e){}
+  if(!res.ok) throw new Error((j&&j.error)||('HTTP '+res.status));
+  return j;
+}
+function scheduleSync(){
+  clearTimeout(syncTimer);
+  syncTimer=setTimeout(pushData,400);
+}
+async function pushData(){
+  if(!AUTH.token||localOnly) return;
+  try{
+    await apiCall('PUT','/api/data',{workouts:DB.workouts,settings:DB.settings,plan:DB.plan});
+    syncFailNoted=false;
+  }catch(e){
+    if(!syncFailNoted){ syncFailNoted=true; toast('Could not reach the server — your log is kept in this browser ('+e.message+')'); }
+  }
+}
+function acctText(){
+  if(AUTH.user){
+    let t='Signed in as @'+AUTH.user+'. Your log syncs to the server automatically and follows you to any browser you sign in on.';
+    if(localOnly) t='Not syncing (local mode). Sign in to store your log on the server.';
+    else if(!STORE.available) t+=' Note: this view blocks browser storage, so your sign-in lasts this session only — your data is still safe on the server.';
+    return t;
+  }
+  return 'Not signed in. Your log is kept in this browser only — sign in (or create an account) to store it on the GymTrack server and use it on any device.';
+}
+function renderAcct(){
+  document.getElementById('acct-status').textContent=acctText();
+  document.getElementById('btn-logout').hidden=!AUTH.user;
+  document.getElementById('btn-login-show').hidden=!!AUTH.user;
+}
+
+function updateStoreStatus(){
+  const el=document.getElementById('store-status');
+  if(!el) return;
+  const syncNote=AUTH.token?' Your log also syncs to your GymTrack account, so nothing is lost even without local storage.':'';
+  el.innerHTML=STORE.available?
+    '✅ <b style="color:var(--easy)">Storage OK</b> — your log is saved in this browser'+(AUTH.token?' and synced to your GymTrack account':'')+'. Nothing is shared with anyone else.':
+    '⚠️ <b style="color:var(--ok)">Browser storage blocked ('+esc(STORE.errName)+')</b> — this view (file preview or private browsing) does not allow it, so the local copy lives in memory for this session only. Use “Export JSON” below to keep a copy.'+syncNote;
+}
+function storeWarn(silent){
+  if(!bannerDismissed) document.getElementById('store-banner').hidden=false;
+  updateStoreStatus();
+  if(!silent&&!storeWarned){ storeWarned=true; toast('Storage blocked — data kept in memory for this session only'); }
+}
+function save(){
+  const ok=STORE.set(LS_KEY,JSON.stringify(DB));
+  if(!ok) storeWarn(false);
+  if(AUTH.token&&!localOnly) scheduleSync();
+}
+function sortWorkouts(){ DB.workouts.sort(function(a,b){ return a.date<b.date?-1:a.date>b.date?1:0; }); }
+function findWorkout(date){ return DB.workouts.find(function(w){ return w.date===date; }); }
+function removeEntryRaw(date,eid){
+  const w=findWorkout(date); if(!w) return;
+  w.entries=w.entries.filter(function(e){ return e.id!==eid; });
+  if(!w.entries.length) DB.workouts=DB.workouts.filter(function(x){ return x!==w; });
+}
+function upsertEntry(entry,date){
+  let w=findWorkout(date);
+  if(!w){ w={date:date,entries:[]}; DB.workouts.push(w); }
+  w.entries.push(entry);
+  sortWorkouts();
+}
+
+let toastTimer=null;
+function toast(msg){
+  const t=document.getElementById('toast');
+  t.textContent=msg; t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(function(){ t.classList.remove('show'); },2800);
+}
+
+/* ---------- navigation ---------- */
+document.getElementById('tabs').addEventListener('click',function(ev){
+  const b=ev.target.closest('.tab');
+  if(b) go(b.dataset.view);
+});
+function go(v){
+  ['log','history','progress','coach','settings'].forEach(function(name){
+    document.getElementById('view-'+name).hidden=(name!==v);
+  });
+  document.querySelectorAll('.tab').forEach(function(b){
+    if(b.dataset.view===v) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current');
+  });
+  ({log:renderLog,history:renderHistory,progress:renderProgress,coach:renderCoach,settings:renderSettings})[v]();
+  window.scrollTo(0,0);
+}
+
+/* ---------- log view ---------- */
+function $v(id){ return document.getElementById(id).value; }
+function setEditUI(on){
+  document.getElementById('btn-add').textContent=on?'💾 Save changes':'+ Add exercise';
+  document.getElementById('btn-cancel-edit').hidden=!on;
+  document.getElementById('log-title').textContent=on?'Edit entry':'Log a workout';
+}
+function setTypeMode(cardio){
+  cardioMode=cardio;
+  document.getElementById('strength-fields').hidden=cardio;
+  document.getElementById('cardio-fields').hidden=!cardio;
+  document.getElementById('f-type-toggle').textContent=cardio?'🏋️ Switch to sets & reps (strength)':'⏱ Switch to time-based (cardio)';
+}
+document.getElementById('f-type-toggle').addEventListener('click',function(){
+  setTypeMode(!cardioMode);
+  if(cardioMode){ document.getElementById('f-muscle').value='cardio'; muscleTouched=false; }
+  else { document.getElementById('f-muscle').value=''; muscleTouched=false; }
+});
+document.getElementById('f-ex').addEventListener('input',function(){
+  if(muscleTouched) return;
+  const g=guessMuscle(this.value);
+  if(g) document.getElementById('f-muscle').value=g;
+});
+document.getElementById('f-muscle').addEventListener('change',function(){ muscleTouched=!!this.value; });
+document.querySelectorAll('#f-diff button').forEach(function(b){
+  b.addEventListener('click',function(){
+    formDiff=b.dataset.v;
+    document.querySelectorAll('#f-diff button').forEach(function(x){ x.classList.toggle('on',x===b); });
+  });
+});
+document.getElementById('f-date').addEventListener('change',function(){ renderTodayList(); renderPlanToday(); });
+document.getElementById('entry-form').addEventListener('submit',function(ev){
+  ev.preventDefault();
+  const name=$v('f-ex').trim();
+  if(!name){ toast('Type an exercise name first'); return; }
+  const date=$v('f-date')||today();
+  const muscle=$v('f-muscle')||guessMuscle(name)||'other';
+  let entry;
+  if(cardioMode){
+    const dur=Math.round(Number($v('f-dur')))||0;
+    const dist=Number($v('f-dist'))||0;
+    if(dur<1){ toast('Add a duration in minutes'); return; }
+    entry={id:editing?editing.eid:uid(),exercise:name,muscle:muscle,type:'cardio',sets:1,reps:dur,weight:null,duration:dur,distance:dist||null,difficulty:formDiff};
+  }else{
+    const sets=Math.round(Number($v('f-sets')))||0;
+    const reps=Math.round(Number($v('f-reps')))||0;
+    const w=Number($v('f-weight'))||0;
+    if(sets<1||reps<1){ toast('Sets and reps must be at least 1'); return; }
+    entry={id:editing?editing.eid:uid(),exercise:name,muscle:muscle,type:'strength',sets:sets,reps:reps,weight:w>0?w:null,difficulty:formDiff};
+  }
+  if(editing){
+    const oldDate=editing.wid;
+    removeEntryRaw(oldDate,editing.eid);
+    upsertEntry(entry,date);
+    editing=null; setEditUI(false);
+    document.getElementById('f-date').value=date;
+    toast('Entry updated ✓');
+  }else{
+    upsertEntry(entry,date);
+    toast(name+' logged ✓');
+  }
+  save();
+  resetFormKeep(date);
+  renderLog();
+});
+function resetFormKeep(date){
+  document.getElementById('f-ex').value='';
+  document.getElementById('f-muscle').value='';
+  muscleTouched=false;
+  document.getElementById('f-sets').value=3;
+  document.getElementById('f-reps').value=8;
+  document.getElementById('f-weight').value='';
+  document.getElementById('f-dur').value='';
+  document.getElementById('f-dist').value='';
+  document.getElementById('f-date').value=date;
+  formDiff='ok';
+  document.querySelectorAll('#f-diff button').forEach(function(b){ b.classList.toggle('on',b.dataset.v==='ok'); });
+}
+document.getElementById('btn-cancel-edit').addEventListener('click',function(){
+  editing=null; setEditUI(false);
+  resetFormKeep($v('f-date')||today());
+  renderLog();
+});
+function startEdit(date,eid){
+  const w=findWorkout(date);
+  const e=w&&w.entries.find(function(x){ return x.id===eid; });
+  if(!e) return;
+  editing={wid:date,eid:eid};
+  setTypeMode(e.type==='cardio');
+  document.getElementById('f-ex').value=e.exercise;
+  document.getElementById('f-muscle').value=e.muscle||'';
+  muscleTouched=!!e.muscle;
+  document.getElementById('f-sets').value=e.sets||3;
+  document.getElementById('f-reps').value=e.reps||8;
+  document.getElementById('f-weight').value=(e.weight!=null)?e.weight:'';
+  document.getElementById('f-dur').value=e.duration||'';
+  document.getElementById('f-dist').value=e.distance||'';
+  document.getElementById('f-date').value=date;
+  formDiff=e.difficulty||'ok';
+  document.querySelectorAll('#f-diff button').forEach(function(b){ b.classList.toggle('on',b.dataset.v===formDiff); });
+  setEditUI(true);
+  go('log');
+  toast('Editing "'+e.exercise+'" — change values and save');
+}
+function entryMainText(e,unit){
+  if(e.type==='cardio') return fmtNum(e.duration||e.reps)+' min'+(e.distance?' · '+fmtNum(e.distance)+' km':'');
+  return e.sets+'×'+e.reps+' @ '+(e.weight?fmtNum(e.weight)+' '+unit:'bodyweight');
+}
+function diffPill(d){
+  const lbl={easy:'Easy 🙂',ok:'OK 😤',hard:'Hard 🔥'}[d]||'—';
+  return '<span class="pill '+(d||'off')+'">'+lbl+'</span>';
+}
+function entryRowHTML(e,date){
+  return '<div class="entry"><div class="entry-main"><div class="entry-name">'+esc(e.exercise)+'</div>'+
+    '<div class="entry-meta">'+entryMainText(e,DB.settings.unit)+'</div></div>'+diffPill(e.difficulty)+
+    '<div class="acts"><button class="iconbtn" data-act="edit" data-date="'+date+'" data-id="'+e.id+'" title="Edit" aria-label="Edit entry">✏️</button>'+
+    '<button class="iconbtn del" data-act="del" data-date="'+date+'" data-id="'+e.id+'" title="Delete" aria-label="Delete entry">🗑</button></div></div>';
+}
+function renderTodayList(){
+  const date=$v('f-date')||today();
+  document.getElementById('today-title').textContent='Entries — '+date;
+  const w=findWorkout(date);
+  const box=document.getElementById('today-list');
+  box.innerHTML=(w&&w.entries.length)?w.entries.map(function(e){ return entryRowHTML(e,date); }).join(''):
+    '<p class="tiny" style="margin-top:6px">Nothing logged for this date yet.</p>';
+}
+function listAct(ev,rerender){
+  const b=ev.target.closest('button[data-act]');
+  if(!b) return;
+  const date=b.dataset.date, id=b.dataset.id;
+  if(b.dataset.act==='edit'){ startEdit(date,id); return; }
+  const w=findWorkout(date);
+  const e=w&&w.entries.find(function(x){ return x.id===id; });
+  if(e&&confirm('Delete "'+e.exercise+'" from '+date+'?')){
+    removeEntryRaw(date,id); save(); rerender(); toast('Deleted');
+  }
+}
+document.getElementById('today-list').addEventListener('click',function(ev){ listAct(ev,renderLog); });
+function renderPlanToday(){
