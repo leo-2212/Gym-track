@@ -4,6 +4,6 @@ services:
     runtime: node
     plan: free
     region: oregon
-    buildCommand: npm install
+    buildCommand: npm install && cat public/index.part_* > public/index.html && rm -f public/index.part_*
     startCommand: npm start
     healthCheckPath: /api/health
