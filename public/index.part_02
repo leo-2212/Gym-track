@@ -1,0 +1,519 @@
+  const card=document.getElementById('plan-today');
+  const plan=DB.plan;
+  const date=$v('f-date')||today();
+  if(!plan||!plan.days){ card.hidden=true; return; }
+  const dow=(parseDate(date).getDay()+6)%7;
+  const day=plan.days.find(function(d){ return d.dayIndex===dow; });
+  if(!day||!day.exercises.length){ card.hidden=true; return; }
+  card.hidden=false;
+  document.getElementById('plan-today-sub').textContent=day.name+' · '+day.focus+' — tap an exercise to prefill the form.';
+  document.getElementById('plan-chips').innerHTML=day.exercises.map(function(e,i){
+    return '<button type="button" class="chip" data-i="'+i+'">'+esc(e.exercise)+' <span class="pill off">'+e.sets+'×'+e.reps+(e.weight?' @ '+fmtNum(e.weight)+' '+DB.settings.unit:'')+'</span></button>';
+  }).join('');
+}
+document.getElementById('plan-chips').addEventListener('click',function(ev){
+  const b=ev.target.closest('.chip');
+  if(!b||!DB.plan) return;
+  const date=$v('f-date')||today();
+  const dow=(parseDate(date).getDay()+6)%7;
+  const day=DB.plan.days.find(function(d){ return d.dayIndex===dow; });
+  if(!day) return;
+  const e=day.exercises[Number(b.dataset.i)];
+  if(!e) return;
+  if(editing){ editing=null; setEditUI(false); }
+  setTypeMode(e.muscle==='cardio');
+  document.getElementById('f-ex').value=e.exercise;
+  document.getElementById('f-muscle').value=e.muscle||'';
+  muscleTouched=true;
+  document.getElementById('f-sets').value=e.sets;
+  document.getElementById('f-reps').value=e.reps;
+  document.getElementById('f-weight').value=(e.weight!=null)?e.weight:'';
+  toast(e.exercise+' loaded from plan — adjust and add');
+});
+function renderRecent(){
+  const card=document.getElementById('recent-card');
+  const items=[];
+  DB.workouts.forEach(function(w){ w.entries.forEach(function(e){ items.push(e); }); });
+  const seen=[];
+  for(let i=items.length-1;i>=0&&seen.length<6;i--){
+    const k=normKey(items[i].exercise);
+    if(!seen.includes(k)) seen.push(k);
+  }
+  if(!seen.length){ card.hidden=true; return; }
+  card.hidden=false;
+  document.getElementById('recent-chips').innerHTML=seen.map(function(k){
+    const e=items.find(function(x){ return normKey(x.exercise)===k; });
+    return '<button type="button" class="chip" data-name="'+esc(e.exercise)+'">'+esc(e.exercise)+'</button>';
+  }).join('');
+}
+document.getElementById('recent-chips').addEventListener('click',function(ev){
+  const b=ev.target.closest('.chip');
+  if(!b) return;
+  if(editing){ editing=null; setEditUI(false); }
+  document.getElementById('f-ex').value=b.dataset.name;
+  const g=guessMuscle(b.dataset.name);
+  if(g){ document.getElementById('f-muscle').value=g; muscleTouched=true; }
+  document.getElementById('f-ex').focus();
+});
+function renderLog(){
+  if(!$v('f-date')) document.getElementById('f-date').value=today();
+  renderTodayList();
+  renderPlanToday();
+  renderRecent();
+}
+
+/* ---------- history view ---------- */
+function renderHistory(){
+  const ws=DB.workouts;
+  const tw=weekStart(today());
+  const wk=ws.filter(function(w){ return weekStart(w.date)===tw; });
+  let sets=0, ton=0;
+  wk.forEach(function(w){
+    w.entries.forEach(function(e){
+      if(e.type!=='cardio'){
+        sets+=Number(e.sets)||0;
+        ton+=(Number(e.weight)||0)*(Number(e.reps)||0)*(Number(e.sets)||0);
+      }
+    });
+  });
+  document.getElementById('hist-week').innerHTML=
+    '<div class="stat"><div class="k">This week</div><div class="v">'+wk.length+'</div><div class="tiny">workouts</div></div>'+
+    '<div class="stat"><div class="k">Sets</div><div class="v">'+sets+'</div><div class="tiny">this week</div></div>'+
+    '<div class="stat"><div class="k">Tonnage</div><div class="v">'+(ton>=1000?Math.round(ton/1000)+' t':Math.round(ton)+' kg')+'</div><div class="tiny">weight × reps × sets</div></div>';
+  const list=document.getElementById('hist-list');
+  if(!ws.length){
+    list.innerHTML='<div class="empty"><div class="big">📒</div><p>No workouts yet. Head to the Log tab, or load sample data from Settings to see how everything works.</p></div>';
+    return;
+  }
+  list.innerHTML=[...ws].reverse().map(function(w){
+    return '<div class="hist-head"><div class="hist-date">'+esc(w.date)+'</div><div class="hist-info">'+w.entries.length+' exercises</div></div>'+
+      w.entries.map(function(e){ return entryRowHTML(e,w.date); }).join('');
+  }).join('');
+}
+document.getElementById('hist-list').addEventListener('click',function(ev){ listAct(ev,renderHistory); });
+
+/* ---------- progress view ---------- */
+function statCard(k,v){ return '<div class="stat"><div class="k">'+k+'</div><div class="v">'+v+'</div></div>'; }
+function setsThisWeek(){
+  const tw=weekStart(today()); let s=0;
+  DB.workouts.filter(function(w){ return weekStart(w.date)===tw; }).forEach(function(w){
+    w.entries.forEach(function(e){ if(e.type!=='cardio') s+=Number(e.sets)||0; });
+  });
+  return s;
+}
+function shortWk(ws){ const d=parseDate(ws); return (d.getMonth()+1)+'/'+d.getDate(); }
+function svgBars(data){
+  if(!data.length||!data.some(function(d){ return d.value>0; })) return '<p class="tiny">No strength sets logged yet.</p>';
+  const W=620,H=230,pl=34,pr=8,pt=22,pb=28;
+  const max=Math.max.apply(null,data.map(function(d){ return d.value; }).concat([1]));
+  const bw=(W-pl-pr)/data.length;
+  let g='<line x1="'+pl+'" y1="'+(H-pb)+'" x2="'+(W-pr)+'" y2="'+(H-pb)+'" stroke="#243044"/>';
+  data.forEach(function(d,i){
+    const h=(d.value/max)*(H-pt-pb);
+    const x=pl+i*bw+4;
+    const y=H-pb-Math.max(h,1);
+    g+='<rect x="'+x+'" y="'+y+'" width="'+Math.max(6,bw-8)+'" height="'+Math.max(1,h)+'" rx="4" fill="#c9f24e"/>';
+    if(d.value) g+='<text x="'+(x+(bw-8)/2+4)+'" y="'+(y-6)+'" text-anchor="middle" font-size="11" fill="#93a1b5">'+d.value+'</text>';
+    g+='<text x="'+(x+(bw-8)/2+4)+'" y="'+(H-8)+'" text-anchor="middle" font-size="11" fill="#93a1b5">'+esc(d.label)+'</text>';
+  });
+  return '<svg viewBox="0 0 '+W+' '+H+'" role="img" style="width:100%;height:auto">'+g+'</svg>';
+}
+function svgLine(pts,unit){
+  if(pts.length<2) return '<p class="tiny">Log this exercise at least twice to see its trend.</p>';
+  const W=620,H=250,pl=46,pr=16,pt=24,pb=30;
+  const vals=pts.map(function(p){ return p.value; });
+  let min=Math.min.apply(null,vals), max=Math.max.apply(null,vals);
+  if(min===max){ min-=1; max+=1; }
+  const span=max-min, lo=min-span*0.15, hi=max+span*0.15;
+  const X=function(i){ return pl+i*(W-pl-pr)/(pts.length-1); };
+  const Y=function(v){ return H-pb-(v-lo)/(hi-lo)*(H-pt-pb); };
+  let g='';
+  for(let i=0;i<=3;i++){
+    const v=lo+(hi-lo)*i/3, y=Y(v);
+    g+='<line x1="'+pl+'" y1="'+y+'" x2="'+(W-pr)+'" y2="'+y+'" stroke="#243044" stroke-width="1"/>'+
+       '<text x="'+(pl-6)+'" y="'+(y+4)+'" text-anchor="end" font-size="11" fill="#93a1b5">'+(Math.round(v*10)/10)+'</text>';
+  }
+  const poly=pts.map(function(p,i){ return X(i)+','+Y(p.value); }).join(' ');
+  const dots=pts.map(function(p,i){
+    return '<circle cx="'+X(i)+'" cy="'+Y(p.value)+'" r="4.5" fill="#c9f24e"/>'+
+      '<text x="'+X(i)+'" y="'+(Y(p.value)-10)+'" text-anchor="middle" font-size="11" fill="#e9eef6">'+p.value+'</text>'+
+      '<text x="'+X(i)+'" y="'+(H-8)+'" text-anchor="middle" font-size="11" fill="#93a1b5">'+p.label+'</text>';
+  }).join('');
+  return '<svg viewBox="0 0 '+W+' '+H+'" role="img" style="width:100%;height:auto">'+g+
+    '<polyline points="'+poly+'" fill="none" stroke="#c9f24e" stroke-width="2.5" stroke-linejoin="round"/>'+dots+'</svg>';
+}
+function drawExTrend(key){
+  const an=analyze(DB.workouts);
+  const x=an.exercises.find(function(e){ return e.key===key; });
+  if(!x) return;
+  const cardio=x.type==='cardio';
+  document.getElementById('chart-ex-sub').textContent=cardio?'Minutes per session.':
+    x.weighted?'Best estimated 1-rep max per session (Epley formula).':'Best reps per session (bodyweight).';
+  const pts=x.sessions.map(function(s,i){
+    return {label:'S'+(i+1),value:cardio?(Number(s.entry.duration)||0):
+      (x.weighted?Math.round(est1RM(s.entry)*10)/10:(Number(s.entry.reps)||0))};
+  });
+  document.getElementById('chart-ex').innerHTML=svgLine(pts);
+}
+function renderProgress(){
+  const an=analyze(DB.workouts);
+  const cards=document.getElementById('stat-cards');
+  if(an.empty){
+    cards.innerHTML='';
+    document.getElementById('chart-weeks').innerHTML='<div class="empty"><div class="big">📈</div><p>Charts appear once you log your first workout.</p></div>';
+    document.getElementById('chart-mus').innerHTML='';
+    document.getElementById('chart-ex').innerHTML='';
+    document.getElementById('chart-ex-sub').textContent='';
+    document.getElementById('ex-pick').innerHTML='';
+    return;
+  }
+  cards.innerHTML=statCard('Workouts',an.totalWorkouts)+statCard('Week streak',an.streak)+
+    statCard('Sets this week',setsThisWeek())+statCard('Exercises',an.exercises.length);
+  document.getElementById('chart-weeks').innerHTML=svgBars(an.weekly.map(function(r){ return {label:shortWk(r.week),value:r.total}; }));
+  const musRows=MUSCLES.filter(function(m){ return an.mus14[m]; }).map(function(m){ return {label:MUSCLE_LABEL[m],value:an.mus14[m]}; });
+  document.getElementById('chart-mus').innerHTML=musRows.length?function(){
+    const max=Math.max.apply(null,musRows.map(function(x){ return x.value; }));
+    return musRows.map(function(r){
+      return '<div class="hbar"><div class="lb">'+r.label+'</div><div class="track"><div class="fill" style="width:'+Math.round(r.value/max*100)+'%"></div></div><div class="val">'+r.value+' sets</div></div>';
+    }).join('');
+  }():'<p class="tiny">No strength sets in the last 14 days.</p>';
+  const cand=an.exercises.filter(function(x){ return x.sessions.length>=2; });
+  const sel=document.getElementById('ex-pick');
+  const prev=sel.value;
+  sel.innerHTML=cand.map(function(x){ return '<option value="'+esc(x.key)+'">'+esc(x.name)+'</option>'; }).join('');
+  if(!cand.length){
+    document.getElementById('chart-ex').innerHTML='<p class="tiny">Log an exercise at least twice to see its trend.</p>';
+    document.getElementById('chart-ex-sub').textContent='';
+    return;
+  }
+  const key=cand.some(function(x){ return x.key===prev; })?prev:cand[0].key;
+  sel.value=key;
+  drawExTrend(key);
+}
+document.getElementById('ex-pick').addEventListener('change',function(){ drawExTrend(this.value); });
+
+/* ---------- coach view ---------- */
+function renderCoach(){
+  const n=DB.workouts.length;
+  document.getElementById('coach-status').textContent=n?
+    n+' workout'+(n===1?'':'s')+' logged. The coach reads your loads, reps, effort ratings and muscle balance, then writes your next week of training.':
+    'No workouts yet — log a few sets, or load sample data from Settings, and the coach will have something to work with.';
+  document.getElementById('btn-clear-plan').hidden=!DB.plan;
+  const api=DB.settings.api;
+  document.getElementById('coach-src-note').textContent=(api&&api.key&&api.url)?
+    'Mode: LLM via your API ('+(api.model||'custom model')+'). Falls back to the built-in engine if the API call fails.':
+    'Mode: built-in coach engine (works offline). Connect an LLM in Settings if you want AI-written plans.';
+  if(coachResult) renderCoachResult(coachResult.result,coachResult.src);
+  else document.getElementById('coach-out').innerHTML='';
+}
+document.getElementById('btn-analyze').addEventListener('click',runCoach);
+document.getElementById('btn-clear-plan').addEventListener('click',function(){
+  if(DB.plan&&confirm('Remove the active plan? Your logged data stays.')){
+    DB.plan=null; save();
+    document.getElementById('btn-clear-plan').hidden=true;
+    toast('Plan cleared');
+  }
+});
+async function runCoach(){
+  const btn=document.getElementById('btn-analyze');
+  const an=analyze(DB.workouts);
+  if(an.empty){ toast('Log a workout first (or load sample data in Settings)'); return; }
+  btn.disabled=true;
+  const old=btn.textContent;
+  btn.textContent='Analyzing…';
+  let result=null, src='built-in coach engine (offline)';
+  const api=DB.settings.api;
+  if(api&&api.key&&api.url){
+    try{
+      result=await llmPlan(an);
+      src='LLM via your API ('+(api.model||'custom')+')';
+    }catch(err){
+      toast('AI API failed — used the built-in engine instead ('+((err&&err.message)||'error')+')');
+    }
+  }
+  if(!result) result=engineResult(an);
+  coachResult={result:result,src:src};
+  renderCoachResult(result,src);
+  btn.disabled=false;
+  btn.textContent=old;
+}
+async function llmPlan(an){
+  const api=DB.settings.api;
+  const url=String(api.url).replace(/\/+$/,'')+'/chat/completions';
+  const sys="You are an expert strength and conditioning coach inside a workout-tracking app. Use the athlete's real numbers. Output only valid JSON matching the requested schema — no markdown fences, no commentary.";
+  const body={
+    model:(api.model||'gpt-4o-mini').trim(),
+    temperature:0.6,
+    messages:[
+      {role:'system',content:sys},
+      {role:'user',content:JSON.stringify(llmSummary(an))}
+    ]
+  };
+  const res=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+api.key},body:JSON.stringify(body)});
+  if(!res.ok) throw new Error('HTTP '+res.status);
+  const j=await res.json();
+  const txt=(j&&j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content)||'';
+  const m=String(txt).match(/\{[\s\S]*\}/);
+  const p=JSON.parse(m?m[0]:txt);
+  if(!p||!p.plan||!Array.isArray(p.plan.days)||!p.plan.days.length) throw new Error('unexpected response shape');
+  p.plan.days.forEach(function(d){
+    d.dayIndex=Math.max(0,Math.min(6,Math.round(Number(d.dayIndex))||0));
+    d.name=String(d.name||'Day').slice(0,40);
+    d.focus=String(d.focus||'').slice(0,80);
+    d.exercises=(d.exercises||[]).map(function(e){
+      return {exercise:String(e.exercise||'').slice(0,60),muscle:String(e.muscle||'other'),
+        sets:Math.max(1,Math.min(10,Math.round(Number(e.sets))||3)),
+        reps:Math.max(1,Math.min(200,Math.round(Number(e.reps))||10)),
+        weight:(Number(e.weight)>0?Number(e.weight):null),
+        note:String(e.note||'').slice(0,140)};
+    }).filter(function(e){ return e.exercise; });
+  });
+  p.plan.notes=Array.isArray(p.plan.notes)?p.plan.notes.map(function(s){ return String(s).slice(0,200); }):[];
+  if(!p.summary) p.summary='Your connected AI reviewed your log and wrote the plan below.';
+  if(!Array.isArray(p.observations)) p.observations=[];
+  return p;
+}
+function renderCoachResult(result,src){
+  const out=document.getElementById('coach-out');
+  const unit=DB.settings.unit;
+  const plan=result.plan;
+  let h='<div class="card"><h2>Coach analysis</h2> <span class="badge">'+esc(src)+'</span>'+
+    '<p style="margin:10px 0 0">'+esc(result.summary||'')+'</p></div>';
+  if(result.observations&&result.observations.length){
+    h+='<div class="card"><h2>What the data says</h2><ul class="obs">'+
+      result.observations.map(function(o){
+        return '<li><span class="oi">'+esc(o.icon||'•')+'</span><div><b>'+esc(o.title||'')+'</b><span>'+esc(o.text||'')+'</span></div></li>';
+      }).join('')+'</ul></div>';
+  }
+  if(plan){
+    h+='<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">Your new plan — '+plan.targetDays+' days/week</h2>'+
+      '<span class="badge">'+esc(plan.generatedAt||'')+'</span></div>'+
+      '<p class="sub">The plan appears as “Today’s plan” in the Log tab on each scheduled day; tap an exercise there to prefill the form.</p>'+
+      '<div class="days">'+plan.days.map(function(d){
+        return '<div class="day"><div class="day-head"><h3>'+esc(d.name)+'</h3><span class="day-tag">'+(WD[d.dayIndex]||'')+'</span></div>'+
+          '<div class="focus">'+esc(d.focus||'')+'</div>'+
+          '<div class="tblwrap"><table><thead><tr><th>Exercise</th><th>Target</th><th>Coach note</th></tr></thead><tbody>'+
+          d.exercises.map(function(e){
+            const tgt=e.sets+'×'+e.reps+(e.weight?' @ '+fmtNum(e.weight)+' '+unit:'');
+            return '<tr><td>'+esc(e.exercise)+'</td><td class="t-n">'+tgt+'</td><td class="t-note">'+esc(e.note||'')+'</td></tr>';
+          }).join('')+'</tbody></table></div></div>';
+      }).join('')+'</div>'+
+      '<h2 style="margin-top:18px;font-size:17px">How to run the plan</h2><ul class="obs">'+
+      (plan.notes||[]).map(function(nt){ return '<li><span class="oi">📌</span><div><span>'+esc(nt)+'</span></div></li>'; }).join('')+'</ul>'+
+      '<div class="row-btns"><button class="btn" id="btn-use-plan">✅ Use this plan</button>'+
+      '<button class="btn ghost" id="btn-copy-plan">📋 Copy as text</button></div></div>';
+  }
+  out.innerHTML=h;
+  const up=document.getElementById('btn-use-plan');
+  if(up) up.addEventListener('click',function(){
+    DB.plan=plan; save();
+    document.getElementById('btn-clear-plan').hidden=false;
+    toast('Plan active — check the Log tab on your training days');
+  });
+  const cp=document.getElementById('btn-copy-plan');
+  if(cp) cp.addEventListener('click',function(){
+    const txt=formatPlanText(plan,unit);
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      navigator.clipboard.writeText(txt).then(function(){ toast('Plan copied ✓'); },function(){ fallbackCopy(txt); });
+    }else fallbackCopy(txt);
+  });
+}
+function fallbackCopy(txt){
+  const ta=document.createElement('textarea');
+  ta.value=txt; document.body.appendChild(ta); ta.select();
+  try{ document.execCommand('copy'); toast('Plan copied ✓'); }
+  catch(e){ toast('Copy failed — select and copy manually'); }
+  document.body.removeChild(ta);
+}
+
+/* ---------- auth overlay ---------- */
+let authMode='in';
+function setAuthMode(m){
+  authMode=m;
+  document.getElementById('btn-auth-go').textContent=m==='in'?'Sign in':'Create account';
+  document.getElementById('btn-auth-toggle').textContent=m==='in'?'New here? Create an account':'Have an account? Sign in';
+  document.getElementById('auth-sub').textContent=m==='in'?
+    'Sign in to load your log from the server and keep syncing it across devices.':
+    'Pick a username and password — your log is stored on the server under it.';
+}
+document.getElementById('btn-auth-toggle').addEventListener('click',function(){ setAuthMode(authMode==='in'?'up':'in'); });
+async function doAuth(){
+  const u=document.getElementById('a-user').value.trim().toLowerCase();
+  const p=document.getElementById('a-pass').value;
+  const btn=document.getElementById('btn-auth-go');
+  if(!/^[a-z0-9_-]{2,30}$/.test(u)){ toast('Username: 2–30 letters, numbers, - or _'); return; }
+  if(p.length<6){ toast('Password must be at least 6 characters'); return; }
+  btn.disabled=true; const old=btn.textContent;
+  btn.textContent=authMode==='in'?'Signing in…':'Creating account…';
+  try{
+    const r=await apiCall('POST',authMode==='in'?'/api/login':'/api/signup',{user:u,pass:p});
+    AUTH={token:r.token,user:r.user}; storeAuth(); localOnly=false;
+    let msg='Signed in as @'+r.user;
+    try{
+      const d=await apiCall('GET','/api/data');
+      const hasServer=d&&d.data&&Array.isArray(d.data.workouts)&&d.data.workouts.length>0;
+      const differs=hasServer&&DB.workouts.length>0&&JSON.stringify(DB.workouts)!==JSON.stringify(d.data.workouts);
+      if(differs){
+        const useServer=confirm('Your account has '+d.data.workouts.length+' workouts on the server and this browser has '+DB.workouts.length+'.\n\nOK = load the server copy here. Cancel = keep this browser\'s copy and overwrite the server with it.');
+        if(useServer){
+          DB=shapeDB(d.data); sortWorkouts(); coachResult=null;
+          msg='Signed in — server log loaded';
+        }else{
+          await apiCall('PUT','/api/data',{workouts:DB.workouts,settings:DB.settings,plan:DB.plan});
+          msg='Signed in — this browser\'s log replaced the server copy';
+        }
+      }else if(hasServer){
+        DB=shapeDB(d.data); sortWorkouts(); coachResult=null;
+        msg='Signed in — your log was loaded from the server';
+      }else if(DB.workouts.length){
+        await apiCall('PUT','/api/data',{workouts:DB.workouts,settings:DB.settings,plan:DB.plan});
+        msg='Signed in — your local log ('+DB.workouts.length+' workout'+(DB.workouts.length===1?'':'s')+') was saved to your account';
+      }
+    }catch(e2){ /* data pull/push is best-effort; session is valid */ }
+    document.getElementById('auth-overlay').hidden=true;
+    document.getElementById('a-pass').value='';
+    renderAcct(); updateStoreStatus(); go('log');
+    toast(msg);
+  }catch(e){
+    toast(((e&&e.message)||'Sign-in failed')+(authMode==='up'?' — try another username':''));
+  }
+  btn.disabled=false; btn.textContent=old;
+}
+document.getElementById('btn-auth-go').addEventListener('click',doAuth);
+document.getElementById('a-user').addEventListener('keydown',function(ev){ if(ev.key==='Enter') doAuth(); });
+document.getElementById('a-pass').addEventListener('keydown',function(ev){ if(ev.key==='Enter') doAuth(); });
+document.getElementById('btn-local').addEventListener('click',function(){
+  localOnly=true;
+  document.getElementById('auth-overlay').hidden=true;
+  renderAcct();
+  toast('Local mode — data stays in this browser only');
+});
+document.getElementById('btn-login-show').addEventListener('click',function(){
+  setAuthMode('in');
+  document.getElementById('auth-overlay').hidden=false;
+});
+document.getElementById('btn-logout').addEventListener('click',function(){
+  apiCall('POST','/api/logout').catch(function(){}).then(function(){
+    AUTH={token:null,user:null}; storeAuth();
+    renderAcct(); updateStoreStatus();
+    toast('Signed out — your log stays in this browser');
+  });
+});
+
+/* ---------- settings view ---------- */
+function renderSettings(){
+  document.getElementById('set-unit').value=DB.settings.unit;
+  const api=DB.settings.api;
+  document.getElementById('api-url').value=api.url||'';
+  document.getElementById('api-key').value=api.key||'';
+  document.getElementById('api-model').value=api.model||'';
+  updateStoreStatus();
+  renderAcct();
+}
+document.getElementById('set-unit').addEventListener('change',function(){
+  DB.settings.unit=this.value; save(); toast('Weight unit: '+this.value);
+});
+document.getElementById('btn-api-save').addEventListener('click',function(){
+  DB.settings.api={url:$v('api-url').trim(),key:$v('api-key').trim(),model:$v('api-model').trim()};
+  save();
+  toast(DB.settings.api.key?'API settings saved — key stays in this browser only':'API settings cleared');
+});
+document.getElementById('btn-api-test').addEventListener('click',async function(){
+  const url=$v('api-url').trim().replace(/\/+$/,'');
+  const key=$v('api-key').trim();
+  if(!url||!key){ toast('Enter a base URL and an API key first'); return; }
+  const b=this, old=b.textContent;
+  b.disabled=true; b.textContent='Testing…';
+  try{
+    const r=await fetch(url+'/models',{headers:{'Authorization':'Bearer '+key}});
+    toast(r.ok?'✓ API reachable':'Response HTTP '+r.status+' — check URL and key');
+  }catch(e){
+    toast('Request failed: '+((e&&e.message)||'network error')+' — note: some providers block direct browser calls (CORS)');
+  }
+  b.disabled=false; b.textContent=old;
+});
+document.getElementById('btn-export').addEventListener('click',function(){
+  const blob=new Blob([JSON.stringify(DB,null,2)],{type:'application/json'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download='gymlog-backup-'+today()+'.json';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); },1000);
+  toast('Backup downloaded');
+});
+document.getElementById('btn-import').addEventListener('click',function(){ document.getElementById('import-file').click(); });
+document.getElementById('import-file').addEventListener('change',function(){
+  const f=this.files[0]; this.value='';
+  if(!f) return;
+  const rd=new FileReader();
+  rd.onload=function(){
+    try{
+      const d=JSON.parse(rd.result);
+      if(!d||!Array.isArray(d.workouts)) throw new Error('not a GymLog backup file');
+      if(!confirm('Replace current data with this backup ('+d.workouts.length+' workouts)?')) return;
+      DB={workouts:d.workouts,settings:Object.assign(freshDB().settings,d.settings||{}),plan:(d.plan&&d.plan.days)?d.plan:null};
+      sortWorkouts(); save(); coachResult=null;
+      toast('Imported ✓'); go('log');
+    }catch(e){ toast('Import failed: '+e.message); }
+  };
+  rd.readAsText(f);
+});
+document.getElementById('btn-sample').addEventListener('click',function(){
+  if(DB.workouts.length&&!confirm('Replace your current log with 4 weeks of sample data?')) return;
+  DB.workouts=makeSampleData();
+  DB.plan=null; coachResult=null; save();
+  toast('Sample data loaded — now try the AI Coach');
+  go('coach');
+});
+document.getElementById('btn-erase').addEventListener('click',function(){
+  if(!confirm('Delete ALL workouts, settings and the active plan'+(AUTH.user?' — including the server copy under your account':'')+'?')) return;
+  if(!confirm('Really everything? This cannot be undone (export a backup first if unsure).')) return;
+  STORE.remove(LS_KEY);
+  DB=freshDB(); coachResult=null; save();
+  toast('All data erased'); go('log');
+});
+
+document.getElementById('btn-banner-export').addEventListener('click',function(){
+  document.getElementById('btn-export').click();
+});
+document.getElementById('btn-banner-dismiss').addEventListener('click',function(){
+  bannerDismissed=true;
+  document.getElementById('store-banner').hidden=true;
+});
+
+/* ---------- init ---------- */
+document.getElementById('ex-list').innerHTML=EX_LIST.map(function(t){ return '<option value="'+esc(t[0])+'"></option>'; }).join('');
+document.getElementById('f-date').value=today();
+setEditUI(false);
+setTypeMode(false);
+go('log');
+if(!STORE.available) storeWarn(true);
+async function boot(){
+  renderAcct();
+  if(!AUTH.token){
+    setAuthMode('in');
+    document.getElementById('auth-overlay').hidden=false;
+    return;
+  }
+  try{
+    const me=await apiCall('GET','/api/me');
+    if(me&&me.user){ AUTH.user=me.user; storeAuth(); }
+    const d=await apiCall('GET','/api/data');
+    if(d&&d.data&&Array.isArray(d.data.workouts)&&d.data.workouts.length){
+      DB=shapeDB(d.data); sortWorkouts(); coachResult=null;
+      renderLog(); renderAcct();
+    }else if(DB.workouts.length){
+      scheduleSync();
+    }
+    updateStoreStatus();
+  }catch(e){
+    AUTH={token:null,user:null}; storeAuth();
+    setAuthMode('in');
+    document.getElementById('auth-overlay').hidden=false;
+    renderAcct();
+  }
+}
+boot();
+</script>
+</body>
+</html>
