@@ -1,0 +1,8 @@
+{
+  "name": "gym-track-space",
+  "version": "1.0.0",
+  "private": true,
+  "description": "GymLog AI — full-stack workout tracker (accounts + server-side log storage, zero dependencies)",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node server.mjs" }
+}
