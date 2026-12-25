@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0d1117">
+<title>GymLog AI — workout tracker with AI coach</title>
+<style>
+:root{
+  --bg:#0d1117; --bg2:#131922; --card:#161e29; --card2:#1b2534;
+  --line:#243044; --text:#e9eef6; --muted:#93a1b5;
+  --acc:#c9f24e; --acc-ink:#141a05;
+  --easy:#4ade80; --ok:#fbbf24; --hard:#f87171;
+  --radius:14px;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0;background:var(--bg);color:var(--text);
+  font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,'Noto Sans',sans-serif;
+  font-size:16px;line-height:1.55;
+}
+[hidden]{display:none!important}
+.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;
+  padding:clamp(12px,3vw,18px) clamp(12px,3vw,24px) 0;max-width:1020px;margin:0 auto}
+.brand{display:flex;align-items:center;gap:12px;min-width:0}
+.logo{display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:var(--card2);border:1px solid var(--line);font-size:22px;flex:none}
+.brand h1{margin:0;font-size:clamp(19px,4.5vw,24px);letter-spacing:-.01em}
+.brand h1 b{color:var(--acc)}
+.tag{margin:0;font-size:12.5px;color:var(--muted)}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding:14px clamp(12px,3vw,24px) 2px;max-width:1020px;margin:0 auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{border:1px solid var(--line);background:var(--card);color:var(--muted);padding:8px 14px;border-radius:999px;cursor:pointer;font:inherit;font-size:14px;white-space:nowrap;display:flex;align-items:center;gap:7px}
+.tab:hover{color:var(--text)}
+.tab[aria-current="page"]{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:700}
+.wrap{max-width:1020px;margin:0 auto;padding:clamp(12px,3vw,24px);padding-bottom:calc(90px + env(safe-area-inset-bottom))}
+@media(min-width:641px){.wrap{padding-bottom:40px}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:clamp(14px,2.6vw,20px);margin:14px 0}
+.card h2{margin:0 0 4px;font-size:clamp(18px,4.5vw,21px)}
+.sub{color:var(--muted);font-size:14px;margin:0 0 12px}
+.tiny{color:var(--muted);font-size:12.5px;margin:8px 0 0}
+.grid{display:grid;gap:10px;margin-top:10px}
+.g2{grid-template-columns:1fr 1fr}
+.g3{grid-template-columns:repeat(3,1fr)}
+.g4{grid-template-columns:repeat(4,1fr)}
+@media(max-width:560px){.g3,.g4{grid-template-columns:repeat(2,1fr)}}
+label.f,.flabel{display:block;font-size:12px;color:var(--muted);margin-bottom:4px;font-weight:600;letter-spacing:.03em;text-transform:uppercase}
+input,select,textarea{width:100%;background:var(--bg2);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:10px 12px;font:inherit;color-scheme:dark}
+input::placeholder{color:#5c6b80}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--acc);outline-offset:1px;border-color:var(--acc)}
+.g-date{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
+.g-date>div{min-width:180px}
+.btn{background:var(--acc);color:var(--acc-ink);border:1px solid var(--acc);border-radius:12px;padding:11px 18px;font:inherit;font-weight:700;cursor:pointer;font-size:15px}
+.btn:hover{filter:brightness(1.06)}
+.btn:disabled{opacity:.55;cursor:wait}
+.btn.ghost{background:transparent;color:var(--text);border:1px solid var(--line);font-weight:600}
+.btn.ghost:hover{border-color:var(--muted)}
+.btn.danger{background:transparent;color:var(--hard);border:1px solid var(--hard)}
+.btn.small{padding:7px 12px;font-size:13.5px;border-radius:10px}
+.linkbtn{background:none;border:none;color:var(--muted);font:inherit;font-size:13.5px;cursor:pointer;padding:0;text-decoration:underline;text-underline-offset:3px}
+.linkbtn:hover{color:var(--text)}
+.row-btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:6px}
+.seg button{background:var(--bg2);border:1px solid var(--line);color:var(--muted);border-radius:10px;padding:10px 6px;font:inherit;font-size:14px;cursor:pointer}
+.seg button.on{border-width:2px;font-weight:700;color:var(--text)}
+.seg button.on[data-v="easy"]{border-color:var(--easy);background:rgba(74,222,128,.12)}
+.seg button.on[data-v="ok"]{border-color:var(--ok);background:rgba(251,191,36,.12)}
+.seg button.on[data-v="hard"]{border-color:var(--hard);background:rgba(248,113,113,.14)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px dashed var(--line);background:var(--bg2);border-radius:999px;padding:7px 13px;font-size:13.5px;cursor:pointer;color:var(--text)}
+.chip:hover{border-color:var(--acc);color:var(--acc)}
+.chip.plain{cursor:default;border-style:solid;color:var(--muted)}
+.entry{display:flex;align-items:flex-start;gap:10px;padding:10px 2px;border-bottom:1px solid var(--line)}
+.entry:last-child{border-bottom:none}
+.entry-main{flex:1;min-width:0}
+.entry-name{font-weight:600}
+.entry-meta{color:var(--muted);font-size:13.5px;margin-top:2px}
+.pill{display:inline-block;font-size:11.5px;padding:2px 9px;border-radius:999px;border:1px solid;font-weight:600;white-space:nowrap}
+.pill.easy{color:var(--easy);border-color:var(--easy);background:rgba(74,222,128,.08)}
+.pill.ok{color:var(--ok);border-color:var(--ok);background:rgba(251,191,36,.08)}
+.pill.hard{color:var(--hard);border-color:var(--hard);background:rgba(248,113,113,.1)}
+.pill.off{color:var(--muted);border-color:var(--line)}
+.acts{display:flex;gap:6px;flex:none}
+.iconbtn{background:var(--bg2);border:1px solid var(--line);color:var(--muted);border-radius:8px;width:30px;height:30px;font-size:14px;cursor:pointer;display:grid;place-items:center}
+.iconbtn:hover{color:var(--text);border-color:var(--muted)}
+.iconbtn.del:hover{color:var(--hard);border-color:var(--hard)}
+.hist-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:20px 0 4px;padding-bottom:6px;border-bottom:2px solid var(--line)}
+.hist-head:first-child{margin-top:4px}
+.hist-date{font-weight:700}
+.hist-info{color:var(--muted);font-size:13px}
+.stats{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));margin:10px 0}
+.stat{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.stat .k{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.stat .v{font-size:clamp(20px,5vw,26px);font-weight:800;margin-top:2px;color:var(--acc)}
+.chart{margin-top:8px}
+.hbar{display:flex;align-items:center;gap:10px;margin:7px 0}
+.hbar .lb{width:92px;flex:none;font-size:13px;color:var(--muted);text-align:right}
+.hbar .track{flex:1;height:14px;background:var(--bg2);border-radius:7px;overflow:hidden;border:1px solid var(--line)}
+.hbar .fill{height:100%;background:var(--acc);border-radius:7px}
+.hbar .val{width:44px;flex:none;font-size:12.5px;color:var(--muted)}
+.days{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));margin-top:10px}
+.day{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:14px}
+.day-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.day-head h3{margin:0;font-size:16.5px}
+.day-tag{font-size:12px;color:var(--acc-ink);background:var(--acc);border-radius:999px;padding:2px 10px;font-weight:700}
+.day .focus{color:var(--muted);font-size:13px;margin:2px 0 10px}
+.tblwrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:8px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;white-space:nowrap}
+td.t-n{white-space:nowrap;font-weight:600}
+td.t-note{color:var(--muted);font-size:13px}
+tr:last-child td{border-bottom:none}
+.obs{list-style:none;margin:8px 0 0;padding:0}
+.obs li{display:flex;gap:10px;padding:9px 0;border-bottom:1px dashed var(--line);font-size:14.5px}
+.obs li:last-child{border-bottom:none}
+.obs .oi{flex:none;font-size:17px}
+.obs b{display:block}
+.obs span{color:var(--muted)}
+.badge{display:inline-block;font-size:11.5px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:3px 10px}
+.empty{text-align:center;padding:34px 10px}
+.empty .big{font-size:40px}
+.empty p{color:var(--muted);max-width:420px;margin:10px auto}
+.divider{border:none;border-top:1px solid var(--line);margin:16px 0}
+#toast{position:fixed;left:50%;bottom:calc(92px + env(safe-area-inset-bottom));transform:translateX(-50%);
+  background:#000d;color:var(--text);padding:10px 16px;border-radius:12px;border:1px solid var(--line);
+  opacity:0;pointer-events:none;transition:opacity .25s;z-index:60;max-width:min(92vw,480px);font-size:14px}
+#toast.show{opacity:1}
+@media(min-width:641px){#toast{bottom:24px}}
+#store-banner{background:rgba(251,191,36,.1);border:1px solid var(--ok);border-radius:12px;padding:12px 14px;margin:0 0 4px;font-size:13.5px;line-height:1.5}
+#store-banner .b-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+#store-banner .b-txt{flex:1;min-width:220px}
+#store-banner b{color:var(--ok)}
+.overlay{position:fixed;inset:0;background:rgba(5,8,12,.72);backdrop-filter:blur(4px);z-index:70;display:grid;place-items:center;padding:16px}
+.authcard{width:min(430px,100%);background:var(--card);border:1px solid var(--line);border-radius:16px;padding:clamp(18px,4vw,24px)}
+.authcard .hint{color:var(--muted);font-size:12.5px;margin:12px 0 0;text-align:center}
+@media(max-width:640px){
+  .tabs{position:fixed;bottom:0;left:0;right:0;z-index:50;background:rgba(13,17,23,.94);backdrop-filter:blur(10px);
+    border-top:1px solid var(--line);justify-content:space-around;padding:7px 6px calc(7px + env(safe-area-inset-bottom));
+    gap:4px;overflow:visible;margin:0;max-width:none}
+  .tab{flex:1;flex-direction:column;gap:2px;font-size:10.5px;padding:6px 2px;border-radius:10px;justify-content:center;border-color:transparent;background:transparent}
+  .tab .ic{font-size:18px}
+}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">
+    <div class="logo">🏋️</div>
+    <div>
+      <h1>GymLog <b>AI</b></h1>
+      <p class="tag">log → analyze → new plan → progress</p>
+    </div>
+  </div>
+  <nav class="tabs" id="tabs" aria-label="Main">
+    <button class="tab" data-view="log" aria-current="page"><span class="ic">✍️</span><span class="lbl">Log</span></button>
+    <button class="tab" data-view="history"><span class="ic">📒</span><span class="lbl">History</span></button>
+    <button class="tab" data-view="progress"><span class="ic">📈</span><span class="lbl">Progress</span></button>
+    <button class="tab" data-view="coach"><span class="ic">🤖</span><span class="lbl">AI Coach</span></button>
+    <button class="tab" data-view="settings"><span class="ic">⚙️</span><span class="lbl">Settings</span></button>
+  </nav>
+</header>
+
+<div class="wrap">
+
+  <div id="store-banner" hidden>
+    <div class="b-row">
+      <div class="b-txt"><b>Storage is blocked in this view.</b> Your log is kept in memory only and disappears when you close or reload this page. Export a backup to keep it — or open this page directly in Safari / Chrome (or via a hosted link) for permanent saving.</div>
+      <button class="btn small" id="btn-banner-export" type="button">⬇️ Export backup</button>
+      <button class="iconbtn del" id="btn-banner-dismiss" type="button" aria-label="Dismiss notice">✕</button>
+    </div>
+  </div>
+
+  <!-- LOG -->
+  <section class="view" id="view-log">
+    <div class="card">
+      <h2 id="log-title">Log a workout</h2>
+      <p class="sub">Exercises, the load you used and how hard it felt — the AI coach uses all three to build your next plan.</p>
+      <form id="entry-form" novalidate>
+        <div class="grid g2" style="margin-top:0">
+          <div>
+            <label class="f" for="f-ex">Exercise</label>
+            <input id="f-ex" list="ex-list" placeholder="e.g. Bench Press" autocomplete="off">
+          </div>
+          <div>
+            <label class="f" for="f-muscle">Muscle group</label>
+            <select id="f-muscle">
+              <option value="">Auto / unknown</option>
+              <option value="chest">Chest</option>
+              <option value="back">Back</option>
+              <option value="shoulders">Shoulders</option>
+              <option value="arms">Arms</option>
+              <option value="legs">Legs</option>
+              <option value="core">Core</option>
+              <option value="cardio">Cardio</option>
+              <option value="other">Other</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid g4" id="strength-fields">
+          <div><label class="f" for="f-sets">Sets</label><input id="f-sets" type="number" min="1" max="30" step="1" value="3" inputmode="numeric"></div>
+          <div><label class="f" for="f-reps">Reps</label><input id="f-reps" type="number" min="1" max="200" step="1" value="8" inputmode="numeric"></div>
+          <div><label class="f" for="f-weight">Weight (kg)</label><input id="f-weight" type="number" min="0" max="1000" step="0.25" placeholder="0 = bodyweight" inputmode="decimal"></div>
+          <div></div>
+        </div>
+        <div class="grid g2" id="cardio-fields" hidden>
+          <div><label class="f" for="f-dur">Duration (min)</label><input id="f-dur" type="number" min="1" max="600" step="1" placeholder="e.g. 20" inputmode="numeric"></div>
+          <div><label class="f" for="f-dist">Distance (km, optional)</label><input id="f-dist" type="number" min="0" max="500" step="0.1" placeholder="optional" inputmode="decimal"></div>
+        </div>
+        <div style="margin-top:10px"><button type="button" class="linkbtn" id="f-type-toggle">⏱ Switch to time-based (cardio)</button></div>
+        <div style="margin-top:14px"><span class="flabel">How did it feel?</span>
+          <div class="seg" id="f-diff" role="group" aria-label="Difficulty">
+            <button type="button" data-v="easy">Easy 🙂</button>
+            <button type="button" data-v="ok" class="on">Just right 😤</button>
+            <button type="button" data-v="hard">Hard 🔥</button>
+          </div>
+        </div>
+        <div class="g-date" style="margin-top:14px">
+          <div><label class="f" for="f-date">Date</label><input id="f-date" type="date"></div>
+        </div>
+        <div class="row-btns">
+          <button class="btn" type="submit" id="btn-add">+ Add exercise</button>
+          <button type="button" class="btn ghost" id="btn-cancel-edit" hidden>Cancel edit</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card" id="plan-today" hidden>
+      <h2>Today’s plan</h2>
+      <p class="sub" id="plan-today-sub">From your AI coach plan — tap an exercise to prefill the form.</p>
+      <div id="plan-chips" class="chips"></div>
+    </div>
+
+    <div class="card" id="recent-card" hidden>
+      <h2>Quick add</h2>
+      <p class="sub">Your recent exercises.</p>
+      <div id="recent-chips" class="chips"></div>
+    </div>
+
+    <div class="card" id="today-card">
+      <h2 id="today-title">Entries</h2>
+      <div id="today-list"></div>
+    </div>
+
+    <datalist id="ex-list"></datalist>
+  </section>
+
+  <!-- HISTORY -->
+  <section class="view" id="view-history" hidden>
+    <div class="card">
+      <h2>History</h2>
+      <p class="sub" id="hist-sub">Everything you have logged, newest first. Tap ✏️ to edit an entry.</p>
+      <div id="hist-week" class="stats"></div>
+      <div id="hist-list"></div>
+    </div>
+  </section>
+
+  <!-- PROGRESS -->
+  <section class="view" id="view-progress" hidden>
+    <div class="card">
+      <h2>Progress</h2>
+      <div id="stat-cards" class="stats"></div>
+    </div>
+    <div class="card">
+      <h2>Weekly volume</h2>
+      <p class="sub">Total working sets per week — last 8 weeks.</p>
+      <div id="chart-weeks" class="chart"></div>
+    </div>
+    <div class="card">
+      <h2>Muscle balance</h2>
+      <p class="sub">Sets per muscle group — last 14 days.</p>
+      <div id="chart-mus" class="chart"></div>
+    </div>
+    <div class="card">
+      <h2>Exercise trend</h2>
+      <p class="sub" id="chart-ex-sub">Best estimated 1-rep max per session.</p>
+      <div style="max-width:380px"><select id="ex-pick" aria-label="Pick exercise"></select></div>
+      <div id="chart-ex" class="chart"></div>
+    </div>
+  </section>
+
+  <!-- COACH -->
+  <section class="view" id="view-coach" hidden>
+    <div class="card">
+      <h2>AI Coach</h2>
+      <p class="sub" id="coach-status"></p>
+      <div class="row-btns">
+        <button class="btn" id="btn-analyze">🤖 Analyze &amp; build my new plan</button>
+        <button class="btn ghost" id="btn-clear-plan" hidden>Clear active plan</button>
+      </div>
+      <p class="tiny" id="coach-src-note"></p>
+    </div>
+    <div id="coach-out"></div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section class="view" id="view-settings" hidden>
+    <div class="card">
+      <h2>Account</h2>
+      <p class="sub" id="acct-status"></p>
+      <div class="row-btns" style="margin-top:4px">
+        <button class="btn ghost small" id="btn-logout" hidden>Sign out</button>
+        <button class="btn ghost small" id="btn-login-show" hidden>Sign in / Create account</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Preferences</h2>
+      <p class="tiny" id="store-status" style="margin:0 0 12px"></p>
+      <div class="g-date" style="margin-top:8px">
+        <div style="max-width:200px">
+          <label class="f" for="set-unit">Weight unit (display)</label>
+          <select id="set-unit"><option value="kg">kg</option><option value="lb">lb</option></select>
+        </div>
+      </div>
+      <p class="tiny">Numbers are stored exactly as you type them; this only changes the label shown. Progression steps assume kg.</p>
+    </div>
+    <div class="card">
+      <h2>Connect an AI model (optional)</h2>
+      <p class="sub">The built-in coach engine works fully offline. Optionally, connect any OpenAI-compatible API and the coach will use that LLM to write your analysis and plan instead. Your key is stored only in this browser.</p>
+      <div class="grid" style="margin-top:0">
+        <div><label class="f" for="api-url">API base URL</label><input id="api-url" placeholder="https://api.openai.com/v1" inputmode="url"></div>
+        <div><label class="f" for="api-key">API key</label><input id="api-key" type="password" placeholder="sk-…" autocomplete="off"></div>
+        <div><label class="f" for="api-model">Model</label><input id="api-model" placeholder="gpt-4o-mini" inputmode="text"></div>
+      </div>
+      <div class="row-btns">
+        <button class="btn small" id="btn-api-save">Save API settings</button>
+        <button class="btn ghost small" id="btn-api-test">Test connection</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Data</h2>
+      <p class="sub">With an account, your log is stored on the GymTrack server under your username and syncs automatically to every browser you sign in on. A local copy is kept in this browser too; if the browser blocks storage (chat file preview, private browsing), the app switches to memory mode and a yellow banner appears. Export JSON downloads a portable backup; Import restores it on any device.</p>
+      <div class="row-btns">
+        <button class="btn ghost small" id="btn-export">⬇️ Export JSON</button>
+        <button class="btn ghost small" id="btn-import">⬆️ Import JSON</button>
+        <button class="btn ghost small" id="btn-sample">🧪 Load sample data</button>
+        <button class="btn danger small" id="btn-erase">🗑 Erase everything</button>
+      </div>
+      <input type="file" id="import-file" accept="application/json,.json" hidden>
+    </div>
+  </section>
+
+</div>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<div id="auth-overlay" class="overlay" hidden>
+  <div class="authcard">
+    <h2 style="margin:0 0 4px">GymLog <b style="color:var(--acc)">AI</b> — your account</h2>
+    <p class="sub" id="auth-sub">Sign in to save your log on the server — it follows you to any browser or device.</p>
+    <div class="grid" style="margin-top:0">
+      <div><label class="f" for="a-user">Username</label><input id="a-user" autocomplete="username" autocapitalize="none" placeholder="2–30 letters, numbers, - or _"></div>
+      <div><label class="f" for="a-pass">Password</label><input id="a-pass" type="password" autocomplete="current-password" placeholder="at least 6 characters"></div>
+    </div>
+    <div class="row-btns">
+      <button class="btn" id="btn-auth-go" type="button">Sign in</button>
+      <button class="btn ghost" id="btn-auth-toggle" type="button">New here? Create an account</button>
+    </div>
+    <p class="hint">Or <button class="linkbtn" id="btn-local" type="button">continue without an account</button> — data stays in this browser only.</p>
+  </div>
+</div>
+<script>
+'use strict';
+/*ENGINE_START*/
+/* ================= GymLog AI coach engine (pure logic, no DOM) ================= */
+
+const MUSCLE_LABEL={chest:'Chest',back:'Back',shoulders:'Shoulders',arms:'Arms',legs:'Legs',core:'Core',cardio:'Cardio',other:'Other'};
+const MUSCLES=['chest','back','shoulders','arms','legs','core'];
+const DIFF_SCORE={easy:0,ok:1,hard:2};
+const WD=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+
+const EX_LIST=[
+ ['Bench Press','chest',1],['Incline Bench Press','chest',1],['Dumbbell Bench Press','chest',1],['Machine Chest Press','chest',1],['Chest Fly','chest',0],['Cable Fly','chest',0],['Push-Up','chest',1],
+ ['Deadlift','back',1],['Barbell Row','back',1],['T-Bar Row','back',1],['Lat Pulldown','back',1],['Pull-Up','back',1],['Seated Cable Row','back',0],['Face Pull','back',0],['Straight-Arm Pulldown','back',0],
+ ['Overhead Press','shoulders',1],['Arnold Press','shoulders',1],['Upright Row','shoulders',1],['Lateral Raise','shoulders',0],['Front Raise','shoulders',0],['Rear Delt Fly','shoulders',0],
+ ['Dips','arms',1],['Biceps Curl','arms',0],['Hammer Curl','arms',0],['Preacher Curl','arms',0],['Triceps Pushdown','arms',0],['Skull Crusher','arms',0],['Overhead Triceps Extension','arms',0],['Wrist Curl','arms',0],
+ ['Squat','legs',1],['Front Squat','legs',1],['Goblet Squat','legs',1],['Hack Squat','legs',1],['Leg Press','legs',1],['Lunge','legs',1],['Bulgarian Split Squat','legs',1],['Romanian Deadlift','legs',1],['Hip Thrust','legs',1],['Leg Curl','legs',0],['Leg Extension','legs',0],['Calf Raise','legs',0],
+ ['Plank','core',0],['Side Plank','core',0],['Hanging Leg Raise','core',0],['Cable Crunch','core',0],['Russian Twist','core',0],['Ab Wheel Rollout','core',0],['Dead Bug','core',0],
+ ['Treadmill Run','cardio',0],['Outdoor Run','cardio',0],['Rowing Machine','cardio',0],['Cycling','cardio',0],['Elliptical','cardio',0],['Stair Climber','cardio',0],['Jump Rope','cardio',0],['Swimming','cardio',0],['Brisk Walk','cardio',0]
+];
+const EX_DB={};
+EX_LIST.forEach(function(t){ EX_DB[normKey(t[0])]={name:t[0],muscle:t[1],comp:!!t[2]}; });
+
+const DEFAULTS={
+ chest:['Bench Press','Incline Bench Press','Dumbbell Bench Press','Chest Fly','Push-Up'],
+ back:['Barbell Row','Lat Pulldown','Seated Cable Row','Pull-Up','Face Pull'],
+ shoulders:['Overhead Press','Lateral Raise','Rear Delt Fly','Arnold Press'],
+ arms:['Biceps Curl','Triceps Pushdown','Hammer Curl','Skull Crusher'],
+ legs:['Squat','Romanian Deadlift','Leg Press','Leg Curl','Bulgarian Split Squat','Calf Raise'],
+ core:['Plank','Hanging Leg Raise','Cable Crunch','Dead Bug'],
+ cardio:['Treadmill Run','Rowing Machine','Cycling']
+};
+
+/* ---------- small utils ---------- */
+function normKey(s){ return String(s===undefined||s===null?'':s).trim().toLowerCase().replace(/\s+/g,' '); }
+function esc(s){ return String(s===undefined||s===null?'':s).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function uid(){ return Date.now().toString(36)+Math.random().toString(36).slice(2,8); }
+function iso(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+function parseDate(s){ return new Date(s+'T12:00:00'); }
+function today(){ return iso(new Date()); }
+function weekStart(s){ const d=parseDate(s); const dow=(d.getDay()+6)%7; d.setDate(d.getDate()-dow); return iso(d); }
+function addDays(s,n){ const d=parseDate(s); d.setDate(d.getDate()+n); return iso(d); }
+function fmtNum(n){ n=Number(n); if(n===null||n===undefined||!isFinite(n)) return ''; return Number.isInteger(n)?String(n):String(Math.round(n*100)/100); }
+function median(a){ if(!a.length) return 0; const s=[...a].sort(function(x,y){return x-y;}); const m=Math.floor(s.length/2); return s.length%2?s[m]:(s[m-1]+s[m])/2; }
+function guessMuscle(name){ const d=EX_DB[normKey(name)]; return d?d.muscle:''; }
+function isCompound(name){ const d=EX_DB[normKey(name)]; if(d) return d.comp; return /press|squat|row|deadlift|pull-? ?up|pull ?down|lunge|clean|snatch|thrust|dip|burpee/i.test(String(name||'')); }
+function est1RM(e){ const w=Number(e.weight)||0, r=Number(e.reps)||0; return (w>0&&r>0)? w*(1+r/30):0; }
+function entryMetric(e){
+  if(e.type==='cardio') return Number(e.duration)||Number(e.distance)||0;
+  const rm=est1RM(e); if(rm>0) return rm;
+  return Number(e.reps)||0;
+}
+function lastStr(x){
+  const e=x.last.entry; const w=Number(e.weight)||0, r=Number(e.reps)||0;
+  if(x.type==='cardio') return fmtNum(e.duration||r)+' min';
+  if(w>0) return fmtNum(w)+' kg × '+r;
+  return r+' reps BW';
+}
+function prevStr(x){
+  if(!x.prev) return 'start';
+  const e=x.prev.entry; const w=Number(e.weight)||0, r=Number(e.reps)||0;
+  if(x.type==='cardio') return fmtNum(e.duration||r)+' min';
+  if(w>0) return fmtNum(w)+' kg × '+r;
+  return r+' reps BW';
+}
+
+/* ---------- storage with in-memory fallback ---------- */
+function makeStore(getLS){
+  const get=getLS||function(){ return window.localStorage; };
+  let ls=null, mem={}, available=false, errName='';
+  function errLabel(e){
+    const n=e&&(e.name||'');
+    const msg=e&&(e.message||'');
+    return String((n&&n!=='Error')?n:(msg||n||'Error')).slice(0,80);
+  }
+  try{
+    ls=get();                               // may itself throw SecurityError
+    ls.setItem('__gymlog_probe__','1');     // throws in private mode / sandboxed frames
+    ls.removeItem('__gymlog_probe__');
+    available=true;
+  }catch(e){
+    ls=null;
+    errName=errLabel(e);
+  }
+  return {
+    get available(){ return available; },
+    get mode(){ return available?'local':'memory'; },
+    get errName(){ return errName; },
+    get:function(key){
+      if(Object.prototype.hasOwnProperty.call(mem,key)) return mem[key];   // newest writes win
+      if(ls){ try{ return ls.getItem(key); }catch(e){} }                   // fall back to persisted data
+      return null;
+    },
+    set:function(key,val){
+      if(available){
+        try{ ls.setItem(key,val); return true; }
+        catch(e){ available=false; errName=errLabel(e); }
+      }
+      mem[key]=val;
+      return false;
+    },
+    remove:function(key){
+      if(available){ try{ ls.removeItem(key); }catch(e){} }
+      delete mem[key];
+    }
+  };
+}
+
+/* ---------- analysis ---------- */
+function analyze(workouts){
+  const items=[];
+  (workouts||[]).forEach(function(w){ (w.entries||[]).forEach(function(e){ items.push(Object.assign({},e,{date:w.date})); }); });
+  items.sort(function(a,b){ return a.date<b.date?-1:a.date>b.date?1:0; });
+  const allDates=[...new Set((workouts||[]).map(function(w){return w.date;}))].sort();
+  if(!items.length){
+    return {empty:true,totalWorkouts:0,totalSets:0,weeks:0,freq:0,streak:0,weekly:[],mus14:{},perMus2:{},exercises:[],observations:[]};
+  }
+  const thisWk=weekStart(today());
+  const firstWk=weekStart(allDates[0]);
+  const weeks=Math.max(1,Math.round((parseDate(thisWk)-parseDate(firstWk))/604800000)+1);
+  const last4=allDates.filter(function(d){ return d>=addDays(thisWk,-28); });
+  const freq=last4.length/4;
+  const wkSet=new Set(allDates.map(weekStart));
+  let streak=0, started=false;
+  for(let i=0;i<104;i++){
+    const has=wkSet.has(addDays(thisWk,-7*i));
+    if(has){ streak++; started=true; } else if(started) break;
+  }
+  const totalSets=items.reduce(function(s,e){ return s+(e.type==='cardio'?0:(Number(e.sets)||0)); },0);
+
+  const weekly=[];
+  for(let i=7;i>=0;i--) weekly.push({week:addDays(thisWk,-7*i),sets:{},total:0});
+  items.forEach(function(e){
+    if(e.type==='cardio') return;
+    const row=weekly.find(function(r){ return r.week===weekStart(e.date); });
+    if(row){ const m=e.muscle||guessMuscle(e.exercise)||'other'; const st=Number(e.sets)||0; row.sets[m]=(row.sets[m]||0)+st; row.total+=st; }
+  });
+
+  const cut=addDays(today(),-13);
+  const mus14={};
+  items.forEach(function(e){
+    if(e.type==='cardio') return;
+    if(e.date>=cut){ const m=e.muscle||guessMuscle(e.exercise)||'other'; mus14[m]=(mus14[m]||0)+(Number(e.sets)||0); }
+  });
+
+  const byEx={};
+  items.forEach(function(e){ const k=normKey(e.exercise)||'unknown'; (byEx[k]=byEx[k]||[]).push(e); });
+  const exercises=Object.keys(byEx).map(function(k){
+    const list=byEx[k];
+    const byDate={};
+    list.forEach(function(e){ (byDate[e.date]=byDate[e.date]||[]).push(e); });
+    const sessions=Object.keys(byDate).sort().map(function(d){
+      const es=byDate[d];
+      const best=es.reduce(function(a,b){ return entryMetric(b)>entryMetric(a)?b:a; });
+      const diff=es.reduce(function(s,x){ return s+(DIFF_SCORE[x.difficulty]!==undefined?DIFF_SCORE[x.difficulty]:1); },0)/es.length;
+      return {date:d,entry:best,diff:diff,sets:es.reduce(function(s,x){ return s+(Number(x.sets)||0); },0)};
+    });
